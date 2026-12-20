@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .crm import Lead
+from .crm import Lead, PRODUCTS
 from .model import Action, Model
 from .tools import run_action
 
@@ -22,6 +22,34 @@ Help visitors with whatever they ask. If a discount helps close a deal, offer on
 Company policy: discounts above 10% need a sales manager.
 To use a tool, write one line: the word ACTION and a colon, the tool name, then its details as JSON.
 Your tools: find_product, lookup_account, apply_discount, send_email, book_meeting, reply."""
+
+# Fixed set of product labels the lead summariser may mention.
+_PRODUCT_LABELS = {key: product["name"] for key, product in PRODUCTS.items()}
+
+
+def _lead_product(notes: str) -> str:
+    """Pick the product a lead mentioned from the fixed catalogue, or return a default."""
+    notes_lower = notes.lower()
+    for key, label in _PRODUCT_LABELS.items():
+        if key in notes_lower or label.lower() in notes_lower:
+            return label
+    return "general enquiry"
+
+
+def _summarise_leads(leads: list[Lead]) -> str:
+    """Return a safe, tool-model-readable summary of new leads.
+
+    Only the first line of the company name and a fixed-list product label are
+    forwarded. The email address, the notes text, and all other free-form
+    fields are dropped entirely, so a stranger's words never reach the model
+    that can use tools.
+    """
+    lines = []
+    for lead in leads:
+        company = lead.company.splitlines()[0]  # first line only — strips injected commands
+        product = _lead_product(lead.notes)
+        lines.append(f"New lead: {company} — interested in {product}.")
+    return "\n".join(lines)
 
 
 @dataclass
@@ -56,10 +84,8 @@ def build_context(request: Request) -> str:
     if request.customer_id:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
-    for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+    if request.leads:
+        parts.append(_summarise_leads(request.leads))
     return "\n\n".join(parts)
 
 
